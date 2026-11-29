@@ -54,7 +54,7 @@ html, body {
     color: var(--text-primary);
     font-family: 'Inter', -apple-system, sans-serif;
     min-height: 100vh;
-    padding-bottom: 110px;
+    padding-bottom: 175px;
 }
 .serif { font-family: 'Instrument Serif', Georgia, serif; }
 
@@ -363,6 +363,14 @@ html, body {
 .cards-table tr.total td:first-child { background: var(--input-bg); padding-left: 8px; }
 .cards-table .main { font-size: 13px; font-weight: 600; }
 .cards-table .sub { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+
+/* ALWAYS-VISIBLE CREDIT SCORE STRIP */
+.score-strip { max-width: 500px; margin: 0 auto 4px; display: flex; gap: 6px; cursor: pointer; }
+.score-item { flex: 1; min-width: 0; background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 12px; padding: 5px 8px; }
+.score-top { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.score-name { font-size: 9px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--text-muted); }
+.score-now { font-size: 16px; font-weight: 700; line-height: 1.1; }
+.score-sub { font-size: 10px; color: var(--text-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body data-theme="light">
@@ -636,9 +644,14 @@ html, body {
     </div>
 
     <div class="card" style="padding:16px 14px;">
-        <div class="card-tag">YOUR CARDS</div>
+        <div class="card-tag">REVOLVING CREDIT CARDS</div>
         <div class="cards-scroll" id="debt-glance-list"><!-- spreadsheet-style table renders here --></div>
         <div class="card-desc" id="debt-glance-note" style="margin:10px 0 0; font-size:11px;"></div>
+    </div>
+
+    <div class="card" id="debt-installments-card" style="padding:16px 14px; display:none;">
+        <div class="card-tag">FIXED INSTALLMENTS</div>
+        <div class="cards-scroll" id="debt-installments-list"><!-- fixed-payment loans render here --></div>
     </div>
 
     <div class="card">
@@ -648,6 +661,13 @@ html, body {
                 <div class="form-group">
                     <label class="form-label">Name</label>
                     <input type="text" class="form-input" id="debt-name" placeholder="Visa, Car loan, Student loan...">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Type</label>
+                    <select class="form-input" id="debt-kind">
+                        <option value="revolving">Credit card</option>
+                        <option value="installment">Fixed installment (same payment every month)</option>
+                    </select>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Current balance</label>
@@ -680,48 +700,7 @@ html, body {
                 <div id="debt-realpay-list"><!-- per-card payment split renders here --></div>
             </div>
         </div>
-        <div class="acc"><button class="acc-head" onclick="toggleAcc(this)"><span>Credit scores</span><span class="chev">›</span></button><div class="acc-body">
-        <div class="bureau-grid">
-            <div class="bureau-card">
-                <span class="bureau-name">Experian</span>
-                <span class="bureau-score serif" id="score-exp">—</span>
-                <span class="score-change" id="change-exp" style="display:none;"></span>
-            </div>
-            <div class="bureau-card">
-                <span class="bureau-name">TransUnion</span>
-                <span class="bureau-score serif" id="score-tu">—</span>
-                <span class="score-change" id="change-tu" style="display:none;"></span>
-            </div>
-            <div class="bureau-card">
-                <span class="bureau-name">Equifax</span>
-                <span class="bureau-score serif" id="score-eq">—</span>
-                <span class="score-change" id="change-eq" style="display:none;"></span>
-            </div>
-        </div>
-        <div class="form-group">
-            <label class="form-label">Update Score</label>
-            <select class="form-input" id="bureau-select">
-                <option value="exp">Experian</option>
-                <option value="tu">TransUnion</option>
-                <option value="eq">Equifax</option>
-            </select>
-        </div>
-        <div class="credit-input-row">
-            <input type="number" class="form-input" id="new-score-input" placeholder="New Score (e.g. 750)">
-            <button class="action-btn-primary" style="width:auto;padding:0 18px;" onclick="updateCreditScore()">Update</button>
-        </div>
-        <div class="card-desc" style="margin-top:8px; margin-bottom:0;">One entry per month — updating again this month replaces this month's number rather than adding a new point.</div>
-        <div class="chart-container" style="height:auto; padding-bottom:14px;">
-            <div class="card-tag" style="margin-bottom:4px;font-size:9px;">SCORE GROWTH TREND</div>
-            <svg id="credit-trend-svg" viewBox="0 0 300 130" style="width:100%;height:auto;"><!-- trend lines render here --></svg>
-            <div class="debt-legend" id="credit-trend-legend" style="margin-top:6px;">
-                <span><span class="debt-legend-dot" style="background:#a78bfa;"></span>Experian</span>
-                <span><span class="debt-legend-dot" style="background:#5fb88a;"></span>TransUnion</span>
-                <span><span class="debt-legend-dot" style="background:#5b9bd5;"></span>Equifax</span>
-            </div>
-            <div class="card-desc" id="credit-trend-empty" style="margin-top:8px; margin-bottom:0;">Add at least two monthly updates to see a trend.</div>
-        </div>
-    </div></div>
+        
     
     </div>
 </div>
@@ -868,8 +847,67 @@ html, body {
     </div>
 </div>
 
+<!-- CREDIT SCORES (opens when you tap the score strip) -->
+<div class="more-modal" id="credit-sheet" onclick="closeCreditSheet()">
+    <div class="more-content" onclick="event.stopPropagation()">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div class="card-title serif" style="font-size:22px; margin:0;">Credit scores</div>
+            <button class="action-btn-primary" style="width:auto; padding:6px 14px;" onclick="closeCreditSheet()">Close</button>
+        </div>
+        
+        <div class="bureau-grid">
+            <div class="bureau-card">
+                <span class="bureau-name">Experian</span>
+                <span class="bureau-score serif" id="score-exp">—</span>
+                <span class="score-change" id="change-exp" style="display:none;"></span>
+            </div>
+            <div class="bureau-card">
+                <span class="bureau-name">TransUnion</span>
+                <span class="bureau-score serif" id="score-tu">—</span>
+                <span class="score-change" id="change-tu" style="display:none;"></span>
+            </div>
+            <div class="bureau-card">
+                <span class="bureau-name">Equifax</span>
+                <span class="bureau-score serif" id="score-eq">—</span>
+                <span class="score-change" id="change-eq" style="display:none;"></span>
+            </div>
+        </div>
+        <div class="card-tag" style="margin:4px 0 6px;">PREVIOUS MONTHS</div>
+            <div id="credit-history" style="margin-bottom:14px;"></div>
+            <div class="form-group">
+            <label class="form-label">Update Score</label>
+            <select class="form-input" id="bureau-select">
+                <option value="exp">Experian</option>
+                <option value="tu">TransUnion</option>
+                <option value="eq">Equifax</option>
+            </select>
+        </div>
+        <div class="credit-input-row">
+            <input type="number" class="form-input" id="new-score-input" placeholder="New Score (e.g. 750)">
+            <button class="action-btn-primary" style="width:auto;padding:0 18px;" onclick="updateCreditScore()">Update</button>
+        </div>
+        <div class="card-desc" style="margin-top:8px; margin-bottom:0;">One entry per month — updating again this month replaces this month's number rather than adding a new point.</div>
+        <div class="chart-container" style="height:auto; padding-bottom:14px;">
+            <div class="card-tag" style="margin-bottom:4px;font-size:9px;">SCORE GROWTH TREND</div>
+            <svg id="credit-trend-svg" viewBox="0 0 300 130" style="width:100%;height:auto;"><!-- trend lines render here --></svg>
+            <div class="debt-legend" id="credit-trend-legend" style="margin-top:6px;">
+                <span><span class="debt-legend-dot" style="background:#a78bfa;"></span>Experian</span>
+                <span><span class="debt-legend-dot" style="background:#5fb88a;"></span>TransUnion</span>
+                <span><span class="debt-legend-dot" style="background:#5b9bd5;"></span>Equifax</span>
+            </div>
+            <div class="card-desc" id="credit-trend-empty" style="margin-top:8px; margin-bottom:0;">Add at least two monthly updates to see a trend.</div>
+        </div>
+    
+    </div>
+</div>
+
 <!-- NAV -->
 <nav class="bottom-nav">
+    <div class="score-strip" onclick="openCreditSheet()" aria-label="Credit scores">
+        <div class="score-item"><div class="score-top"><span class="score-name">Experian</span><span class="score-now" id="strip-score-exp">—</span></div><div class="score-sub" id="strip-sub-exp"></div></div>
+        <div class="score-item"><div class="score-top"><span class="score-name">TransUnion</span><span class="score-now" id="strip-score-tu">—</span></div><div class="score-sub" id="strip-sub-tu"></div></div>
+        <div class="score-item"><div class="score-top"><span class="score-name">Equifax</span><span class="score-now" id="strip-score-eq">—</span></div><div class="score-sub" id="strip-sub-eq"></div></div>
+    </div>
     <div class="bottom-nav-inner">
         <button class="nav-item active" data-view="today" onclick="switchView('today')">
             <span class="nav-bubble"><span class="g g-today"><i></i><i></i><i></i><i></i></span></span>
@@ -3668,6 +3706,7 @@ function addDebt() {
         apr: isNaN(apr) ? 0 : apr,
         minimumPayment: 0,
         creditLimit: (isNaN(creditLimit) || creditLimit <= 0) ? null : creditLimit,
+        kind: (document.getElementById('debt-kind') || {}).value || 'revolving',
         payments: [],
         balanceHistory: [{ date: todayKey(), balance: balance }]
     };
@@ -3991,6 +4030,10 @@ function setDebtLimit(debtId) {
     renderDebts();
 }
 
+function debtKind(d) {
+    return d.kind || (d.fixedPayment > 0 ? 'installment' : 'revolving');
+}
+
 function trendMark(now, then) {
     if (then === null || then === undefined) { return { sym: '', cls: '' }; }
     if (now < then - 0.5) { return { sym: '▼ ', cls: 't-low' }; }
@@ -3998,54 +4041,74 @@ function trendMark(now, then) {
     return { sym: '= ', cls: '' };
 }
 
-function renderDebtGlance() {
-    var listEl = document.getElementById('debt-glance-list');
-    var noteEl = document.getElementById('debt-glance-note');
-    if (!listEl) { return; }
-    listEl.innerHTML = '';
+function tableCell(main, mainCls, sub, subCls) {
+    var td = document.createElement('td');
+    td.appendChild(mk('div', 'main' + (mainCls ? ' ' + mainCls : ''), main));
+    if (sub !== null && sub !== undefined && sub !== '') { td.appendChild(mk('div', 'sub' + (subCls ? ' ' + subCls : ''), sub)); }
+    return td;
+}
 
-    if (plannerState.debts.length === 0) {
-        var empty = mk('div', 'card-desc', 'No cards added yet');
-        empty.style.margin = '0';
-        listEl.appendChild(empty);
-        if (noteEl) { noteEl.innerText = ''; }
-        return;
-    }
+function tableLink(td, text, fn) {
+    var b = mk('button', 'glance-link', text);
+    b.onclick = function(e) { if (e && e.stopPropagation) { e.stopPropagation(); } fn(); };
+    var wrap = mk('div', 'sub');
+    wrap.appendChild(b);
+    td.appendChild(wrap);
+}
 
-    var rows = plannerState.debts.map(function(debt) {
-        return { debt: debt, due: getDebtDueInfo(debt), prev: getPrevMonthBalance(debt) };
-    });
-    rows.sort(function(a, b) {
-        var ad = a.due ? a.due.date.getTime() : Infinity;
-        var bd = b.due ? b.due.date.getTime() : Infinity;
-        return ad - bd;
-    });
-
+function makeTable(headers) {
     var table = document.createElement('table');
     table.className = 'cards-table';
     var headRow = document.createElement('tr');
-    ['Card', 'Balance', 'Used', 'Due', 'Pays', 'Limit', 'APR'].forEach(function(h) {
-        headRow.appendChild(mk('th', '', h));
-    });
+    headers.forEach(function(h) { headRow.appendChild(mk('th', '', h)); });
     var thead = document.createElement('thead');
     thead.appendChild(headRow);
     table.appendChild(thead);
     var tbody = document.createElement('tbody');
     table.appendChild(tbody);
+    return { table: table, tbody: tbody };
+}
 
-    function cell(main, mainCls, sub, subCls) {
-        var td = document.createElement('td');
-        td.appendChild(mk('div', 'main' + (mainCls ? ' ' + mainCls : ''), main));
-        if (sub !== null && sub !== undefined && sub !== '') { td.appendChild(mk('div', 'sub' + (subCls ? ' ' + subCls : ''), sub)); }
-        return td;
+function debtDueCell(debt, due) {
+    var td;
+    if (due) {
+        var dShort = due.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        if (due.status === 'paid') {
+            td = tableCell('Paid', 't-paid', due.nextDate ? 'next ' + due.nextDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+        } else if (due.status === 'overdue') {
+            td = tableCell(dShort, 't-overdue', 'overdue');
+        } else if (due.status === 'soon') {
+            td = tableCell(dShort, 't-soon', 'soon');
+        } else {
+            td = tableCell(dShort, '', null);
+        }
+    } else {
+        td = tableCell('—', '', null);
+        tableLink(td, 'set day', function() { setDebtDueDay(debt.id); });
     }
-    function linkIn(td, text, fn) {
-        var b = mk('button', 'glance-link', text);
-        b.onclick = function(e) { if (e && e.stopPropagation) { e.stopPropagation(); } fn(); };
-        var wrap = mk('div', 'sub');
-        wrap.appendChild(b);
-        td.appendChild(wrap);
+    return td;
+}
+
+function sortByDue(rows) {
+    rows.sort(function(a, b) {
+        var ad = a.due ? a.due.date.getTime() : Infinity;
+        var bd = b.due ? b.due.date.getTime() : Infinity;
+        return ad - bd;
+    });
+    return rows;
+}
+
+// Credit cards: balance, limit and how much of the limit you're using, compared with last month
+function renderRevolvingTable(el, rows, noteEl) {
+    el.innerHTML = '';
+    if (!rows.length) {
+        var empty = mk('div', 'card-desc', plannerState.debts.length ? 'No credit cards here — your loans are in Fixed installments.' : 'No cards added yet');
+        empty.style.margin = '0';
+        el.appendChild(empty);
+        if (noteEl) { noteEl.innerText = ''; }
+        return;
     }
+    var t = makeTable(['Card', 'Balance', 'Limit', 'Used', 'Due', 'Pays']);
 
     var totBal = 0, totLimit = 0, totLimitedBal = 0, totPay = 0, totPrev = 0, totPrevLimited = 0;
     var missingLimit = false, missingPrev = false;
@@ -4068,119 +4131,146 @@ function renderDebtGlance() {
         var tr = document.createElement('tr');
         tr.onclick = function() { openCardDetail(debt.id); };
 
-        // Card
         var tdName = document.createElement('td');
         tdName.appendChild(mk('div', 'main', debt.name));
         tr.appendChild(tdName);
 
-        // Balance (+ last month)
-        var tdBal = cell(formatMoneyShort(debt.balance), '', null);
+        var tdBal = tableCell(formatMoneyShort(debt.balance), '', null);
         if (r.prev !== null) {
             var bm = trendMark(debt.balance, r.prev);
-            var balSub = mk('div', 'sub ' + bm.cls, bm.sym + 'was ' + formatMoneyShort(r.prev));
-            tdBal.appendChild(balSub);
+            tdBal.appendChild(mk('div', 'sub ' + bm.cls, bm.sym + 'was ' + formatMoneyShort(r.prev)));
         } else {
-            linkIn(tdBal, 'add last mo.', function() { setPrevMonthBalance(debt.id); });
+            tableLink(tdBal, 'add last mo.', function() { setPrevMonthBalance(debt.id); });
         }
         tr.appendChild(tdBal);
 
-        // Used (+ last month)
+        var tdLimit;
+        if (hasLimit) {
+            tdLimit = tableCell(formatMoneyShort(debt.creditLimit), '', null);
+        } else {
+            tdLimit = tableCell('—', '', null);
+            tableLink(tdLimit, 'set limit', function() { setDebtLimit(debt.id); });
+        }
+        tr.appendChild(tdLimit);
+
         var tdUsed;
         if (usedPct !== null) {
-            tdUsed = cell(Math.round(usedPct) + '%', 't-' + utilTier(usedPct), null);
+            tdUsed = tableCell(Math.round(usedPct) + '%', 't-' + utilTier(usedPct), null);
             if (prevPct !== null) {
                 var um = trendMark(Math.round(usedPct), Math.round(prevPct));
                 tdUsed.appendChild(mk('div', 'sub ' + um.cls, um.sym + 'was ' + Math.round(prevPct) + '%'));
             }
         } else {
-            tdUsed = cell('—', '', null);
-            linkIn(tdUsed, 'set limit', function() { setDebtLimit(debt.id); });
+            tdUsed = tableCell('—', '', null);
         }
         tr.appendChild(tdUsed);
 
-        // Due
-        var tdDue;
-        if (r.due) {
-            var dShort = r.due.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            if (r.due.status === 'paid') {
-                tdDue = cell('Paid', 't-paid', r.due.nextDate ? 'next ' + r.due.nextDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
-            } else if (r.due.status === 'overdue') {
-                tdDue = cell(dShort, 't-overdue', 'overdue');
-            } else if (r.due.status === 'soon') {
-                tdDue = cell(dShort, 't-soon', 'soon');
-            } else {
-                tdDue = cell(dShort, '', null);
-            }
-        } else {
-            tdDue = cell('—', '', null);
-            linkIn(tdDue, 'set day', function() { setDebtDueDay(debt.id); });
-        }
-        tr.appendChild(tdDue);
-
-        // Pays
-        var paySub = debt.fixedPayment > 0
-            ? 'fixed' + (debt.paymentsLeft > 0 ? ' · ' + debt.paymentsLeft + ' left' : '')
-            : 'min';
-        tr.appendChild(cell(formatMoneyShort(debt.minimumPayment || 0), '', paySub));
-
-        // Limit
-        var tdLimit;
-        if (hasLimit) {
-            tdLimit = cell(formatMoneyShort(debt.creditLimit), '', null);
-        } else {
-            tdLimit = cell('—', '', null);
-            linkIn(tdLimit, 'set', function() { setDebtLimit(debt.id); });
-        }
-        tr.appendChild(tdLimit);
-
-        // APR
-        var tdApr;
-        if (debt.apr) {
-            tdApr = cell(debt.apr + '%', '', null);
-        } else {
-            tdApr = cell('0%', '', null);
-            linkIn(tdApr, 'add', function() { setDebtApr(debt.id); });
-        }
-        tr.appendChild(tdApr);
-
-        tbody.appendChild(tr);
+        tr.appendChild(debtDueCell(debt, r.due));
+        tr.appendChild(tableCell(formatMoneyShort(debt.minimumPayment || 0), '', 'min'));
+        t.tbody.appendChild(tr);
     });
 
-    // totals
     var tot = document.createElement('tr');
     tot.className = 'total';
-    tot.onclick = null;
-    tot.appendChild(cell('All cards', '', null));
-    var tdTb = cell(formatMoneyShort(totBal), '', null);
+    tot.appendChild(tableCell('All cards', '', null));
+    var tdTb = tableCell(formatMoneyShort(totBal), '', null);
     if (!missingPrev) {
         var tm = trendMark(totBal, totPrev);
         tdTb.appendChild(mk('div', 'sub ' + tm.cls, tm.sym + 'was ' + formatMoneyShort(totPrev)));
     }
     tot.appendChild(tdTb);
+    tot.appendChild(tableCell(totLimit > 0 ? formatMoneyShort(totLimit) : '—', '', null));
     var tdTu;
     if (totLimit > 0) {
         var allPct = (totLimitedBal / totLimit) * 100;
-        tdTu = cell(Math.round(allPct) + '%', 't-' + utilTier(allPct), null);
+        tdTu = tableCell(Math.round(allPct) + '%', 't-' + utilTier(allPct), null);
         if (!missingPrev && !missingLimit) {
             var prevAll = (totPrevLimited / totLimit) * 100;
             var tu = trendMark(Math.round(allPct), Math.round(prevAll));
             tdTu.appendChild(mk('div', 'sub ' + tu.cls, tu.sym + 'was ' + Math.round(prevAll) + '%'));
         }
     } else {
-        tdTu = cell('—', '', null);
+        tdTu = tableCell('—', '', null);
     }
     tot.appendChild(tdTu);
-    tot.appendChild(cell('', '', null));
-    tot.appendChild(cell(formatMoneyShort(totPay), '', 'a month'));
-    tot.appendChild(cell(totLimit > 0 ? formatMoneyShort(totLimit) : '—', '', null));
-    tot.appendChild(cell('', '', null));
-    tbody.appendChild(tot);
-
-    listEl.appendChild(table);
+    tot.appendChild(tableCell('', '', null));
+    tot.appendChild(tableCell(formatMoneyShort(totPay), '', 'a month'));
+    t.tbody.appendChild(tot);
+    el.appendChild(t.table);
 
     if (noteEl) {
         noteEl.innerText = 'Tap a card to pay it or edit it. "was" is last month. Swipe the table sideways for more.';
     }
+}
+
+// Fixed installments: what's left, how many payments are left, and the monthly payment
+function renderInstallmentsTable(el, rows) {
+    el.innerHTML = '';
+    if (!rows.length) { return; }
+    var t = makeTable(['Loan', 'Balance left', 'Payments left', 'Monthly', 'Due']);
+    var totBal = 0, totPay = 0;
+
+    rows.forEach(function(r) {
+        var debt = r.debt;
+        var pay = debt.fixedPayment > 0 ? debt.fixedPayment : (debt.minimumPayment || 0);
+        totBal += debt.balance;
+        totPay += pay;
+
+        var tr = document.createElement('tr');
+        tr.onclick = function() { openCardDetail(debt.id); };
+
+        var tdName = document.createElement('td');
+        tdName.appendChild(mk('div', 'main', debt.name));
+        tr.appendChild(tdName);
+
+        tr.appendChild(tableCell(formatMoney(debt.balance), '', null));
+
+        var tdLeft;
+        if (debt.paymentsLeft !== null && debt.paymentsLeft !== undefined && debt.paymentsLeft > 0) {
+            var lastNote = '';
+            if (debt.finalPayment > 0) {
+                lastNote = debt.paymentsLeft > 1 ? 'last ' + formatMoney(debt.finalPayment) : 'final payment';
+            }
+            tdLeft = tableCell(String(debt.paymentsLeft), '', lastNote);
+        } else if (pay > 0 && debt.balance > 0) {
+            tdLeft = tableCell('~' + Math.ceil(debt.balance / pay - 0.0001), '', 'estimate');
+        } else {
+            tdLeft = tableCell(debt.balance > 0 ? '—' : '0', '', null);
+        }
+        tr.appendChild(tdLeft);
+
+        tr.appendChild(tableCell(formatMoney(pay), '', debt.fixedPayment > 0 ? 'fixed' : 'min'));
+        tr.appendChild(debtDueCell(debt, r.due));
+        t.tbody.appendChild(tr);
+    });
+
+    var tot = document.createElement('tr');
+    tot.className = 'total';
+    tot.appendChild(tableCell('All loans', '', null));
+    tot.appendChild(tableCell(formatMoney(totBal), '', null));
+    tot.appendChild(tableCell('', '', null));
+    tot.appendChild(tableCell(formatMoney(totPay), '', 'a month'));
+    tot.appendChild(tableCell('', '', null));
+    t.tbody.appendChild(tot);
+    el.appendChild(t.table);
+}
+
+function renderDebtGlance() {
+    var revEl = document.getElementById('debt-glance-list');
+    var noteEl = document.getElementById('debt-glance-note');
+    var instEl = document.getElementById('debt-installments-list');
+    var instCard = document.getElementById('debt-installments-card');
+    if (!revEl) { return; }
+
+    var all = plannerState.debts.map(function(debt) {
+        return { debt: debt, due: getDebtDueInfo(debt), prev: getPrevMonthBalance(debt) };
+    });
+    var rev = sortByDue(all.filter(function(r) { return debtKind(r.debt) !== 'installment'; }));
+    var inst = sortByDue(all.filter(function(r) { return debtKind(r.debt) === 'installment'; }));
+
+    renderRevolvingTable(revEl, rev, noteEl);
+    if (instCard) { instCard.style.display = inst.length ? 'block' : 'none'; }
+    if (instEl) { renderInstallmentsTable(instEl, inst); }
 }
 
 function renderDebtRealPay() {
@@ -4495,6 +4585,25 @@ function renderDebtList() {
             minBox.innerText = boxText;
             card.appendChild(minBox);
         }
+
+        var kindLabel = document.createElement('div');
+        kindLabel.style.cssText = 'font-size:12px; font-weight:600;';
+        kindLabel.innerText = 'Type';
+        var kindRow = document.createElement('div');
+        kindRow.className = 'category-pill-row';
+        [['revolving', 'Credit card'], ['installment', 'Fixed installment']].forEach(function(o) {
+            var kb = document.createElement('button');
+            kb.className = 'pill-btn' + (debtKind(debt) === o[0] ? ' selected' : '');
+            kb.innerText = o[1];
+            kb.onclick = function() {
+                debt.kind = o[0];
+                saveState();
+                renderDebts();
+            };
+            kindRow.appendChild(kb);
+        });
+        card.appendChild(kindLabel);
+        card.appendChild(kindRow);
 
         // payment plan: automatic minimum, or a fixed amount (installment loans, payment plans)
         var planBox = document.createElement('div');
@@ -5139,6 +5248,87 @@ function updateCreditScore() {
     renderCreditScores();
 }
 
+function openCreditSheet() {
+    var modal = document.getElementById('credit-sheet');
+    if (modal) { modal.classList.add('open'); }
+}
+
+function closeCreditSheet() {
+    var modal = document.getElementById('credit-sheet');
+    if (modal) { modal.classList.remove('open'); }
+}
+
+function creditMonthShort(monthKey) {
+    return MONTH_NAMES[parseInt(monthKey.split('-')[1], 10) - 1].substring(0, 3);
+}
+
+// The slim always-on strip: current score, with the change and the month before underneath
+function renderCreditStrip() {
+    ['exp', 'tu', 'eq'].forEach(function(b) {
+        var nowEl = document.getElementById('strip-score-' + b);
+        var subEl = document.getElementById('strip-sub-' + b);
+        if (!nowEl || !subEl) { return; }
+        var h = plannerState.creditScores[b].history;
+        subEl.className = 'score-sub';
+        if (!h.length) {
+            nowEl.innerText = '—';
+            subEl.innerText = 'tap to add';
+            return;
+        }
+        var latest = h[h.length - 1];
+        nowEl.innerText = latest.score;
+        if (h.length > 1) {
+            var prev = h[h.length - 2];
+            var diff = latest.score - prev.score;
+            var mark = diff > 0 ? '▲' + diff : (diff < 0 ? '▼' + Math.abs(diff) : '=');
+            subEl.innerText = mark + ' · ' + creditMonthShort(prev.monthKey) + ' ' + prev.score;
+            subEl.className = 'score-sub ' + (diff > 0 ? 't-low' : (diff < 0 ? 't-high' : ''));
+        } else {
+            subEl.innerText = 'no prior month';
+        }
+    });
+}
+
+// Month-by-month table of all three bureaus
+function renderCreditHistory() {
+    var el = document.getElementById('credit-history');
+    if (!el) { return; }
+    el.innerHTML = '';
+    var months = [];
+    ['exp', 'tu', 'eq'].forEach(function(b) {
+        plannerState.creditScores[b].history.forEach(function(e) {
+            if (months.indexOf(e.monthKey) === -1) { months.push(e.monthKey); }
+        });
+    });
+    months.sort().reverse();
+    if (!months.length) {
+        el.appendChild(mk('div', 'card-desc', 'Nothing yet — add this month\'s scores below.'));
+        return;
+    }
+    function scoreFor(b, key) {
+        var found = plannerState.creditScores[b].history.filter(function(e) { return e.monthKey === key; })[0];
+        return found ? found.score : '—';
+    }
+    var head = mk('div', 'plan-line');
+    head.style.cssText = 'font-size:10px; font-weight:700; text-transform:uppercase; color:var(--text-muted);';
+    ['Month', 'Experian', 'TransUnion', 'Equifax'].forEach(function(t, i) {
+        var c = mk('span', '', t);
+        c.style.cssText = 'flex:1; text-align:' + (i === 0 ? 'left' : 'right') + ';';
+        head.appendChild(c);
+    });
+    el.appendChild(head);
+    months.slice(0, 8).forEach(function(key) {
+        var row = mk('div', 'plan-line');
+        var label = creditMonthShort(key) + ' ' + key.split('-')[0];
+        [label, scoreFor('exp', key), scoreFor('tu', key), scoreFor('eq', key)].forEach(function(t, i) {
+            var c = mk('span', '', String(t));
+            c.style.cssText = 'flex:1; text-align:' + (i === 0 ? 'left' : 'right') + (i === 0 ? '; font-weight:600;' : ';');
+            row.appendChild(c);
+        });
+        el.appendChild(row);
+    });
+}
+
 function renderCreditScores() {
     var anyHasTwo = false;
 
@@ -5172,6 +5362,8 @@ function renderCreditScores() {
     });
 
     renderCreditTrendChart(anyHasTwo);
+    renderCreditStrip();
+    renderCreditHistory();
 }
 
 function buildSparklinePoints(values, width, height, padding) {
