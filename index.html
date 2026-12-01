@@ -2494,11 +2494,29 @@ function toggleBillPaid(billId, dKey) {
                 debtToRestore.payments = debtToRestore.payments.filter(function(p) {
                     return !(p.fromBillId === billId && p.fromBillOccurrence === dKey);
                 });
-                restoreScheduledPayment(debtToRestore);
+                if (reversedPayment) { restoreScheduledPayment(debtToRestore); }
             }
         }
     }
 
+    saveState();
+    populateSettingsFields();
+    renderTransfers();
+    renderBills();
+    renderDebts();
+    renderToday();
+}
+
+// Skip one month's bill (e.g. someone else paid it): it stops counting, and nothing is deducted.
+function skipBillOccurrence(billId, dKey) {
+    var bill = plannerState.bills.find(function(b) { return b.id === billId; });
+    if (!bill || bill.linkedDebtId) { return; }
+    if (bill.paidOccurrences.indexOf(dKey) !== -1) { return; }
+    bill.paidOccurrences.push(dKey);
+    if (!bill.paidAmounts) { bill.paidAmounts = {}; }
+    if (!bill.paidSources) { bill.paidSources = {}; }
+    bill.paidAmounts[dKey] = 0;
+    bill.paidSources[dKey] = 'none';
     saveState();
     populateSettingsFields();
     renderTransfers();
@@ -2595,15 +2613,17 @@ function computePlan() {
     for (var k = 1; k < groups.length; k++) {
         var prev = groups[k - 1];
         var cur = groups[k];
-        var low = 0, high = 0;
+        var low = 0, high = 0, comm = false;
         prev.items.forEach(function(it) {
             var r = expectedPayRange(it.paycheck, prev.date);
             low += r.low;
             high += r.high;
+            if (r.commission) { comm = true; }
         });
         var items = unpaidBillItems(addDays(prev.date, 1), cur.date);
         var weeks = ((cur.date - prev.date) / 86400000) / 7;
         var p = makePeriod(prev.date, cur.date, carry, low, high, items, weeks, carry + low, savCarry);
+        p.commission = comm;
         plan.periods.push(p);
         carry = Math.min(0, p.net);
         savCarry = p.savEnd;
@@ -2799,7 +2819,8 @@ function renderPlan() {
             row.appendChild(mk('span', '', p.bill.name + ' · ' + p.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })));
             var rightSide = mk('span');
             rightSide.style.cssText = 'display:flex; align-items:center; gap:10px;';
-            rightSide.appendChild(mk('span', '', formatMoney(p.amount)));
+            var wasSkipped = p.bill.paidSources && p.bill.paidSources[dateKey(p.date)] === 'none';
+            rightSide.appendChild(mk('span', '', wasSkipped ? 'skipped' : formatMoney(p.amount)));
             var undo = mk('button', 'pill-btn', 'Undo');
             undo.style.cssText = 'padding:4px 12px; font-size:12px;';
             undo.onclick = function() { toggleBillPaid(p.bill.id, dateKey(p.date)); };
@@ -2841,13 +2862,21 @@ function renderPlan() {
             line('Money you have', formatMoneyShort(p.money));
         } else {
             if (p.carry < 0) { line('Short from last week', '-' + formatMoneyShort(-p.carry)); }
-            var payLine = line('Pay lands', p.income > 0 ? formatMoneyShort(p.income) : '—');
-            var note = (p.incomeHigh > p.income + 0.5)
-                ? 'Counting the low end of ~' + formatPayRange(p.income, p.incomeHigh)
-                : (p.income > 0 ? '' : 'Add your pay range in Settings');
-            if (note) { box.appendChild(mk('div', 'plan-sub', note)); }
+            line('Your paycheck', p.income > 0 ? formatPayRange(p.income, p.incomeHigh) : '—');
+            var payNote = '';
+            if (p.income > 0) {
+                if (p.incomeHigh > p.income + 0.5) { payNote = 'Planning with ' + formatMoneyShort(p.income) + ' (the low end)'; }
+                if (p.commission) { payNote += (payNote ? ' · ' : '') + 'commission week'; }
+            } else {
+                payNote = 'Add your pay range in Settings';
+            }
+            if (payNote) { box.appendChild(mk('div', 'plan-sub', payNote)); }
         }
 
+        line(idx === 0 ? 'Bills due by ' + fmt(p.end) : 'Bills due this week', (p.bills > 0.5 ? '-' + formatMoneyShort(p.bills) : '$0'), 'strong');
+        if (p.savBills > 0.5) {
+            box.appendChild(mk('div', 'plan-sub', 'Another ' + formatMoneyShort(p.savBills) + ' comes out of savings'));
+        }
         if (!p.items.length) {
             box.appendChild(mk('div', 'plan-sub', 'No bills this stretch'));
         }
@@ -2870,6 +2899,14 @@ function renderPlan() {
                     renderToday();
                 };
                 subLine.appendChild(srcLink);
+                subLine.appendChild(document.createTextNode(' · '));
+                var skipLink = mk('button', 'glance-link', 'skip');
+                skipLink.onclick = function() {
+                    if (confirm('Skip ' + it.bill.name + ' for ' + it.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + "? It won't count and nothing is taken out.")) {
+                        skipBillOccurrence(it.bill.id, it.key);
+                    }
+                };
+                subLine.appendChild(skipLink);
             }
             nameWrap.appendChild(subLine);
             row.appendChild(chk);
@@ -2877,6 +2914,19 @@ function renderPlan() {
             row.appendChild(mk('div', '', '-' + formatMoney(it.amount)));
             box.appendChild(row);
         });
+
+        if (idx > 0) {
+            var lowAfter = p.carry + p.income - p.bills;
+            var highAfter = p.carry + p.incomeHigh - p.bills;
+            var afterLine = line('Paycheck after bills',
+                (p.incomeHigh > p.income + 0.5) ? formatMoneyShort(lowAfter) + '–' + formatMoneyShort(highAfter) : formatMoneyShort(lowAfter));
+            afterLine.lastChild.className = lowAfter < 0 ? 't-high' : 't-low';
+            if (p.income > 0) {
+                box.appendChild(mk('div', 'plan-sub', lowAfter >= 0
+                    ? 'Bills use ' + Math.round(p.bills / p.income * 100) + '% of your paycheck'
+                    : 'Your paycheck is short of the bills by ' + formatMoneyShort(-lowAfter)));
+            }
+        }
 
         line('Spending money', '-' + formatMoneyShort(p.spend));
         if (p.transfer > 0.5) { line('Into savings', '-' + formatMoneyShort(p.transfer)); }
