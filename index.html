@@ -371,6 +371,10 @@ html, body {
 .score-name { font-size: 9px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--text-muted); }
 .score-now { font-size: 16px; font-weight: 700; line-height: 1.1; }
 .score-sub { font-size: 10px; color: var(--text-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* CONFIRMATION TOAST */
+.toast { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translate(-50%, -20px); max-width: 92%; background: var(--text-primary); color: var(--bg-main); font-size: 13px; font-weight: 600; line-height: 1.35; padding: 12px 16px; border-radius: 14px; z-index: 500; opacity: 0; pointer-events: none; transition: opacity 0.25s ease, transform 0.25s ease; text-align: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body data-theme="light">
@@ -900,6 +904,8 @@ html, body {
     
     </div>
 </div>
+
+<div class="toast" id="toast"></div>
 
 <!-- NAV -->
 <nav class="bottom-nav">
@@ -1448,6 +1454,10 @@ function logSpend(amount, note, cardDebtId, category, source) {
     } else if (spendSource === 'savings') {
         plannerState.savingsBalance -= amount;
     }
+    var spendRec = plannerState.spends[plannerState.spends.length - 1];
+    spendRec.ts = Date.now();
+    spendRec.checkingAfter = roundCents(plannerState.balance);
+    spendRec.savingsAfter = roundCents(plannerState.savingsBalance);
 
     if (cardDebtId) {
         var chargedDebt = plannerState.debts.find(function(d) { return d.id === cardDebtId; });
@@ -1456,12 +1466,24 @@ function logSpend(amount, note, cardDebtId, category, source) {
             recordDebtBalanceSnapshot(chargedDebt);
         }
     }
+    spendViewMode = 'day';
+    spendViewOffset = 0;
     saveState();
     populateSettingsFields();
     renderTransfers();
     renderToday();
     renderDebts();
     checkBlackMilestone();
+    var what = category || note || 'spend';
+    if (spendSource === 'checking') {
+        showToast('Logged -' + formatMoney(amount) + ' ' + what + ' · Checking now ' + formatMoney(plannerState.balance));
+    } else if (spendSource === 'savings') {
+        showToast('Logged -' + formatMoney(amount) + ' ' + what + ' · Savings now ' + formatMoney(plannerState.savingsBalance));
+    } else if (spendSource === 'card') {
+        showToast('Logged -' + formatMoney(amount) + ' ' + what + ' on your card');
+    } else {
+        showToast('Logged -' + formatMoney(amount) + ' ' + what);
+    }
 }
 
 var selectedSpendCategory = null;
@@ -1668,6 +1690,45 @@ function sumSpendsOn(key) {
         .reduce(function(sum, sp) { return sum + sp.amount; }, 0);
 }
 
+var toastTimer = null;
+
+function showToast(msg) {
+    var el = document.getElementById('toast');
+    if (!el) { return; }
+    el.innerText = msg;
+    el.classList.add('show');
+    if (toastTimer) { clearTimeout(toastTimer); }
+    toastTimer = setTimeout(function() { el.classList.remove('show'); }, 4500);
+}
+
+function entryTime(e) {
+    return e.ts || parseInt(String(e.id).split('-')[0], 10) || 0;
+}
+
+function sumIncomeOn(key) {
+    return plannerState.income
+        .filter(function(e) { return e.date === key; })
+        .reduce(function(sum, e) { return sum + e.amount; }, 0);
+}
+
+// what your checking / savings read right after this spend
+function spendDetail(spend) {
+    if (spend.source === 'checking' && spend.checkingAfter !== undefined) { return ' · checking now ' + formatMoney(spend.checkingAfter); }
+    if (spend.source === 'savings' && spend.savingsAfter !== undefined) { return ' · from savings, now ' + formatMoney(spend.savingsAfter); }
+    return spendFromLabel(spend);
+}
+
+function deleteIncomeEntry(id) {
+    var entry = plannerState.income.find(function(e) { return e.id === id; });
+    if (!entry) { return; }
+    plannerState.income = plannerState.income.filter(function(e) { return e.id !== id; });
+    plannerState.balance -= entry.amount;
+    saveState();
+    populateSettingsFields();
+    renderToday();
+    checkBlackMilestone();
+}
+
 function renderSpendingView() {
     var listEl = document.getElementById('today-spends-list');
     var totalEl = document.getElementById('spend-view-total');
@@ -1688,44 +1749,62 @@ function renderSpendingView() {
         var day = addDays(today, -spendViewOffset);
         var key = dateKey(day);
         var daySpends = plannerState.spends.filter(function(sp) { return sp.date === key; });
+        var dayIncome = plannerState.income.filter(function(e) { return e.date === key; });
         var dayTotal = daySpends.reduce(function(sum, sp) { return sum + sp.amount; }, 0);
+        var dayIn = dayIncome.reduce(function(sum, e) { return sum + e.amount; }, 0);
 
         labelEl.innerText = spendViewOffset === 0 ? 'Today'
             : (spendViewOffset === 1 ? 'Yesterday'
             : day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }));
         totalEl.innerText = formatMoney(dayTotal);
-        if (countEl) { countEl.innerText = daySpends.length + (daySpends.length === 1 ? ' spend' : ' spends'); }
+        if (countEl) {
+            countEl.innerText = daySpends.length + (daySpends.length === 1 ? ' spend' : ' spends') +
+                (dayIn > 0 ? ' · +' + formatMoney(dayIn) + ' money in' : '');
+        }
 
-        if (daySpends.length === 0) {
+        if (daySpends.length === 0 && dayIncome.length === 0) {
             listEl.innerHTML = '<div class="card-desc" style="margin:0;">Nothing logged ' + (spendViewOffset === 0 ? 'yet today' : 'this day') + '</div>';
             return;
         }
 
-        daySpends.slice().reverse().forEach(function(spend) {
+        var entries = daySpends.map(function(e) { return { type: 'spend', e: e }; })
+            .concat(dayIncome.map(function(e) { return { type: 'income', e: e }; }));
+        entries.sort(function(a, b) { return entryTime(b.e) - entryTime(a.e); });
+
+        entries.forEach(function(entry) {
             var item = document.createElement('div');
             item.className = 'upcoming-item';
 
             var info = document.createElement('div');
             info.className = 'upcoming-info';
             var title = document.createElement('h4');
-            var cardDebt = spend.cardDebtId
-                ? plannerState.debts.find(function(d) { return d.id === spend.cardDebtId; })
-                : null;
-            var baseLabel = spend.category
-                ? (spend.note ? spend.category + ' — ' + spend.note : spend.category)
-                : (spend.note || 'Spend');
-            title.innerText = baseLabel + (cardDebt ? ' (' + cardDebt.name + ')' : '');
             var amountSpan = document.createElement('span');
-            amountSpan.innerText = formatMoney(spend.amount) + spendFromLabel(spend);
-            info.appendChild(title);
-            info.appendChild(amountSpan);
-
             var deleteBtn = document.createElement('button');
             deleteBtn.className = 'action-btn-primary';
             deleteBtn.style.cssText = 'width:auto; padding:8px 14px; font-size:13px; background:var(--accent-red);';
             deleteBtn.innerText = 'Delete';
-            deleteBtn.onclick = function() { deleteSpend(spend.id); };
 
+            if (entry.type === 'income') {
+                var inc = entry.e;
+                title.innerText = '＋ ' + inc.source + (inc.note ? ' — ' + inc.note : '');
+                amountSpan.innerText = '+' + formatMoney(inc.amount) + (inc.checkingAfter !== undefined ? ' · checking now ' + formatMoney(inc.checkingAfter) : '');
+                amountSpan.style.color = 'var(--accent-green)';
+                amountSpan.style.fontWeight = '600';
+                deleteBtn.onclick = function() { deleteIncomeEntry(inc.id); };
+            } else {
+                var spend = entry.e;
+                var cardDebt = spend.cardDebtId
+                    ? plannerState.debts.find(function(d) { return d.id === spend.cardDebtId; })
+                    : null;
+                var baseLabel = spend.category
+                    ? (spend.note ? spend.category + ' — ' + spend.note : spend.category)
+                    : (spend.note || 'Spend');
+                title.innerText = baseLabel + (cardDebt ? ' (' + cardDebt.name + ')' : '');
+                amountSpan.innerText = '-' + formatMoney(spend.amount) + spendDetail(spend);
+                deleteBtn.onclick = function() { deleteSpend(spend.id); };
+            }
+            info.appendChild(title);
+            info.appendChild(amountSpan);
             item.appendChild(info);
             item.appendChild(deleteBtn);
             listEl.appendChild(item);
@@ -1739,14 +1818,17 @@ function renderSpendingView() {
     var sunday = addDays(monday, 6);
     var days = [];
     var weekTotal = 0;
+    var weekIn = 0;
     var maxDay = 0;
     for (var i = 0; i < 7; i++) {
         var d = addDays(monday, i);
         var future = d > today;
         var amt = future ? 0 : sumSpendsOn(dateKey(d));
+        var inAmt = future ? 0 : sumIncomeOn(dateKey(d));
         weekTotal += amt;
+        weekIn += inAmt;
         if (amt > maxDay) { maxDay = amt; }
-        days.push({ date: d, amount: amt, future: future });
+        days.push({ date: d, amount: amt, income: inAmt, future: future });
     }
 
     var rangeText = monday.toLocaleDateString(undefined, shortFmt) + ' – ' + sunday.toLocaleDateString(undefined, shortFmt);
@@ -1754,7 +1836,10 @@ function renderSpendingView() {
     totalEl.innerText = formatMoney(weekTotal);
 
     var daysCounted = spendViewOffset === 0 ? dow + 1 : 7;
-    if (countEl) { countEl.innerText = 'about ' + formatMoney(weekTotal / daysCounted) + ' a day'; }
+    if (countEl) {
+        countEl.innerText = 'about ' + formatMoney(weekTotal / daysCounted) + ' a day' +
+            (weekIn > 0 ? ' · +' + formatMoney(weekIn) + ' money in' : '');
+    }
 
     days.forEach(function(dd) {
         var item = document.createElement('div');
@@ -1768,6 +1853,12 @@ function renderSpendingView() {
         info.style.marginRight = '12px';
         var title = document.createElement('h4');
         title.innerText = dd.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        if (dd.income > 0) {
+            var inSpan = document.createElement('span');
+            inSpan.style.cssText = 'color:var(--accent-green); font-weight:600; margin-left:6px;';
+            inSpan.innerText = '+' + formatMoney(dd.income) + ' in';
+            title.appendChild(inSpan);
+        }
         info.appendChild(title);
         var bar = document.createElement('div');
         bar.className = 'week-bar';
@@ -1789,7 +1880,7 @@ function renderSpendingView() {
     var hint = document.createElement('div');
     hint.className = 'card-desc';
     hint.style.cssText = 'margin:0; font-size:11px;';
-    hint.innerText = 'Tap a day to see what you spent.';
+    hint.innerText = 'Tap a day to see what you spent and what came in.';
     listEl.appendChild(hint);
 }
 
@@ -2525,6 +2616,32 @@ function skipBillOccurrence(billId, dKey) {
     renderToday();
 }
 
+function editBillAmount(billId) {
+    var bill = plannerState.bills.find(function(b) { return b.id === billId; });
+    if (!bill) { return; }
+    if (bill.linkedDebtId) {
+        showToast("Card payments are set on the card itself (Cards tab).");
+        return;
+    }
+    var v = prompt('What is the ' + bill.name + ' bill this time?', bill.amount);
+    if (v === null) { return; }
+    var amt = parseFloat(String(v).replace(/[$,]/g, ''));
+    if (isNaN(amt) || amt < 0) { return; }
+    amt = Math.round(amt * 100) / 100;
+
+    // lock in the old amount on anything already paid so past months don't change
+    if (!bill.paidAmounts) { bill.paidAmounts = {}; }
+    bill.paidOccurrences.forEach(function(k) {
+        if (bill.paidAmounts[k] === undefined) { bill.paidAmounts[k] = bill.amount; }
+    });
+
+    bill.amount = amt;
+    saveState();
+    renderBills();
+    renderToday();
+    showToast(bill.name + ' is now ' + formatMoney(amt) + '. Future months use this too, so change it whenever the bill changes.');
+}
+
 function describeBillRecurrence(bill) {
     switch (bill.recurrenceType) {
         case 'monthly': return 'monthly on day ' + bill.day;
@@ -2911,7 +3028,15 @@ function renderPlan() {
             nameWrap.appendChild(subLine);
             row.appendChild(chk);
             row.appendChild(nameWrap);
-            row.appendChild(mk('div', '', '-' + formatMoney(it.amount)));
+            if (it.bill.linkedDebtId) {
+                row.appendChild(mk('div', '', '-' + formatMoney(it.amount)));
+            } else {
+                var amtBtn = mk('button', '', '-' + formatMoney(it.amount));
+                amtBtn.style.cssText = 'background:none; border:none; padding:0; font-size:13px; color:var(--text-primary); text-decoration:underline dotted; cursor:pointer;';
+                amtBtn.setAttribute('aria-label', 'Change ' + it.bill.name + ' amount');
+                amtBtn.onclick = function() { editBillAmount(it.bill.id); };
+                row.appendChild(amtBtn);
+            }
             box.appendChild(row);
         });
 
@@ -3175,6 +3300,12 @@ function renderBillsList() {
                 renderToday();
             };
             right.appendChild(srcBtn);
+            var editBtn = document.createElement('button');
+            editBtn.className = 'pill-btn';
+            editBtn.style.cssText = 'padding:6px 12px; font-size:12px;';
+            editBtn.innerText = 'Edit amount';
+            editBtn.onclick = function() { editBillAmount(bill.id); };
+            right.appendChild(editBtn);
         }
         right.appendChild(btn);
 
@@ -3595,18 +3726,23 @@ function renderTransfers() {
 }
 
 function recordIncomeEntry(amount, source, note) {
+    plannerState.balance += amount;
     plannerState.income.push({
         id: Date.now() + '-' + Math.random().toString(36).slice(2),
+        ts: Date.now(),
         amount: amount,
         source: source,
         note: note,
-        date: todayKey()
+        date: todayKey(),
+        checkingAfter: roundCents(plannerState.balance)
     });
-    plannerState.balance += amount;
+    spendViewMode = 'day';
+    spendViewOffset = 0;
     saveState();
     populateSettingsFields();
     renderToday();
     checkBlackMilestone();
+    showToast('Added +' + formatMoney(amount) + ' ' + source + ' · Checking now ' + formatMoney(plannerState.balance));
 }
 
 /* =====================================================
